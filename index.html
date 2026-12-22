@@ -175,8 +175,8 @@ function renderPicks(d){
   picks.sort((a,b)=> String(pick(b,['recommendationDate','recommendation_date','date'])??'').localeCompare(String(pick(a,['recommendationDate','recommendation_date','date'])??'')));
   const rows = picks.slice(0, 30).map(p => {
     const date = pick(p,['recommendationDate','recommendation_date','date']) ?? '';
-    const match = pick(p,['match','legs','competition']) ?? '';
-    const sel = [pick(p,['market']), pick(p,['selection'])].filter(Boolean).join('・');
+    const match = pick(p,['match_zh','match','legs','competition']) ?? '';
+    const sel = [pick(p,['market']), pick(p,['selection_zh','selection'])].filter(Boolean).join('・');
     const type = String(pick(p,['betType','bet_type']) ?? '');
     const typeLabel = type.toLowerCase().includes('parlay') ? '過關' : (type ? '單選' : '');
     const stake = pick(p,['stakeUsd','stake_usd','totalCostUsd','total_cost_usd']);
