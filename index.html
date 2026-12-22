@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>足球 NBA 數據 Dashboard</title>
+<style>
+  :root{
+    --bg:#0f1419; --card:#1a222c; --card2:#212c38; --text:#e8eef4; --muted:#93a5b5;
+    --border:#2c3a47; --green:#2fbf71; --orange:#f08c2e; --red:#e5534b; --accent:var(--green);
+  }
+  @media (prefers-color-scheme: light){
+    :root{ --bg:#f4f6f8; --card:#ffffff; --card2:#eef2f5; --text:#17222c; --muted:#5d7182; --border:#d7e0e8; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif;font-size:15px;line-height:1.5}
+  .wrap{max-width:960px;margin:0 auto;padding:20px 16px 48px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:16px}
+  .combined{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:16px}
+  .combined .label{color:var(--muted);font-size:13px}
+  .combined .total{font-size:34px;font-weight:700;margin:2px 0 8px}
+  .combined .parts{display:flex;gap:18px;flex-wrap:wrap;font-size:14px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+  .tabs{display:flex;gap:8px;margin-bottom:16px}
+  .tab{flex:1;padding:11px;border-radius:12px;border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:16px;font-weight:600;cursor:pointer}
+  .tab.active-football{background:var(--green);border-color:var(--green);color:#fff}
+  .tab.active-nba{background:var(--orange);border-color:var(--orange);color:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
+  .stat .k{color:var(--muted);font-size:12px}
+  .stat .v{font-size:20px;font-weight:700;margin-top:2px}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:16px}
+  .panel h2{font-size:16px;margin:0 0 10px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  td.num,th.num{text-align:right;white-space:nowrap}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .empty{color:var(--muted);padding:14px 0;text-align:center}
+  .meta{color:var(--muted);font-size:13px}
+  .meta div{margin:3px 0}
+  button.reload{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px 16px;font-size:14px;cursor:pointer}
+  .error{border-color:var(--red)}
+  canvas{width:100%;height:220px;display:block}
+  .badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;border:1px solid var(--border);color:var(--muted)}
+  .badge.won{color:var(--green);border-color:var(--green)}
+  .badge.lost{color:var(--red);border-color:var(--red)}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:24px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>足球 NBA 數據 Dashboard</h1>
+  <div class="sub">模擬追蹤（paper trading）・每日推薦 3 單選 + 1 過關・每注 US$50</div>
+
+  <div class="combined">
+    <div class="label">足球 + NBA 合計累計盈虧（模擬追蹤）</div>
+    <div class="total" id="combinedTotal">—</div>
+    <div class="parts">
+      <span><span class="dot" style="background:var(--green)"></span>足球 <b id="footballPart">—</b></span>
+      <span><span class="dot" style="background:var(--orange)"></span>NBA <b id="nbaPart">—</b></span>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab" id="tab-football" onclick="showSport('football')">足球</button>
+    <button class="tab" id="tab-nba" onclick="showSport('nba')">NBA</button>
+  </div>
+
+  <div id="content"><div class="panel"><div class="empty">載入中…</div></div></div>
+
+  <div style="text-align:center;margin-top:8px">
+    <button class="reload" onclick="loadAll()">重新載入</button>
+  </div>
+  <footer>數據即時讀取自 GitHub repo victorlmf/sports-dashboard-data・模擬追蹤，非真實投注</footer>
+</div>
+
+<script>
+const SOURCES = {
+  football: { file: 'football-dashboard-data.json', name: '足球', color: '#2fbf71' },
+  nba:      { file: 'nba-dashboard-data.json',      name: 'NBA',  color: '#f08c2e' }
+};
+let DATA = { football: null, nba: null };
+let ERRORS = { football: null, nba: null };
+let current = 'football';
+
+function fmtUsd(v){
+  if (v === null || v === undefined || isNaN(v)) return '—';
+  const sign = v > 0 ? '+' : (v < 0 ? '−' : '');
+  return sign + 'US$' + Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function fmtPct(v){
+  if (v === null || v === undefined || isNaN(v)) return '—';
+  return (v*100).toFixed(1) + '%';
+}
+function cls(v){ return v > 0 ? 'pos' : (v < 0 ? 'neg' : ''); }
+function esc(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function pick(obj, keys){
+  for (const k of keys){ if (obj && obj[k] !== undefined && obj[k] !== null && obj[k] !== '') return obj[k]; }
+  return null;
+}
+function fmtTime(iso){
+  if (!iso) return '—';
+  try{
+    return new Date(iso).toLocaleString('zh-TW',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) + ' PT';
+  }catch(e){ return iso; }
+}
+
+async function fetchSport(key){
+  const url = SOURCES[key].file + '?_t=' + Date.now();
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (!data || typeof data !== 'object' || !data.overall) throw new Error('數據格式不符');
+  return data;
+}
+
+async function loadAll(){
+  for (const key of Object.keys(SOURCES)){
+    try{ DATA[key] = await fetchSport(key); ERRORS[key] = null; }
+    catch(e){ DATA[key] = null; ERRORS[key] = e.message || String(e); }
+  }
+  renderCombined();
+  renderSport();
+}
+
+function renderCombined(){
+  const f = DATA.football?.overall?.profitLossUsd;
+  const n = DATA.nba?.overall?.profitLossUsd;
+  const totalEl = document.getElementById('combinedTotal');
+  if (f === undefined || n === undefined){ totalEl.textContent = '—'; }
+  else { totalEl.textContent = fmtUsd(f + n); totalEl.className = 'total ' + cls(f + n); }
+  const fp = document.getElementById('footballPart');
+  const np = document.getElementById('nbaPart');
+  fp.textContent = f === undefined ? '—' : fmtUsd(f); fp.className = cls(f);
+  np.textContent = n === undefined ? '—' : fmtUsd(n); np.className = cls(n);
+}
+
+function showSport(key){
+  current = key;
+  document.getElementById('tab-football').className = 'tab' + (key==='football' ? ' active-football' : '');
+  document.getElementById('tab-nba').className = 'tab' + (key==='nba' ? ' active-nba' : '');
+  renderSport();
+}
+
+function statCard(k, v, c){
+  return '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v ' + (c||'') + '">' + esc(v) + '</div></div>';
+}
+
+function summaryRow(label, s){
+  if (!s) return '';
+  return '<tr><td>' + esc(label) + '</td>' +
+    '<td class="num">' + (s.bets ?? 0) + '</td>' +
+    '<td class="num">' + (s.won ?? 0) + ' 勝 ' + (s.lost ?? 0) + ' 負</td>' +
+    '<td class="num">' + fmtPct(s.hitRate) + '</td>' +
+    '<td class="num">' + fmtPct(s.roi) + '</td>' +
+    '<td class="num ' + cls(s.profitLossUsd) + '">' + fmtUsd(s.profitLossUsd) + '</td></tr>';
+}
+
+function statusBadge(p){
+  const st = String(pick(p,['settlementStatus','settlement_status','status']) ?? '').toLowerCase();
+  if (st.includes('won') || st === 'win') return '<span class="badge won">勝</span>';
+  if (st.includes('lost') || st === 'loss') return '<span class="badge lost">負</span>';
+  if (st.includes('void')) return '<span class="badge">作廢</span>';
+  if (st.includes('pending') || st === '') return '<span class="badge">待結算</span>';
+  return '<span class="badge">' + esc(st) + '</span>';
+}
+
+function renderPicks(d){
+  const picks = Array.isArray(d.picks) ? d.picks.slice() : [];
+  if (!picks.length) return '<div class="empty">尚未有推薦紀錄</div>';
+  picks.sort((a,b)=> String(pick(b,['recommendationDate','recommendation_date','date'])??'').localeCompare(String(pick(a,['recommendationDate','recommendation_date','date'])??'')));
+  const rows = picks.slice(0, 30).map(p => {
+    const date = pick(p,['recommendationDate','recommendation_date','date']) ?? '';
+    const match = pick(p,['match','legs','competition']) ?? '';
+    const sel = [pick(p,['market']), pick(p,['selection'])].filter(Boolean).join('・');
+    const type = String(pick(p,['betType','bet_type']) ?? '');
+    const typeLabel = type.toLowerCase().includes('parlay') ? '過關' : (type ? '單選' : '');
+    const stake = pick(p,['stakeUsd','stake_usd','totalCostUsd','total_cost_usd']);
+    const pl = pick(p,['profitLossUsd','profit_loss_usd']);
+    return '<tr><td>' + esc(date) + (typeLabel ? '<br><span class="badge">' + typeLabel + '</span>' : '') + '</td>' +
+      '<td>' + esc(match) + (sel ? '<br><span style="color:var(--muted)">' + esc(sel) + '</span>' : '') + '</td>' +
+      '<td class="num">' + (stake === null ? '—' : fmtUsd(stake)) + '</td>' +
+      '<td>' + statusBadge(p) + '</td>' +
+      '<td class="num ' + cls(pl) + '">' + (pl === null ? '—' : fmtUsd(pl)) + '</td></tr>';
+  }).join('');
+  return '<table><tr><th>日期</th><th>賽事 / 選項</th><th class="num">注額</th><th>狀態</th><th class="num">盈虧</th></tr>' + rows + '</table>';
+}
+
+function renderDaily(d){
+  const daily = Array.isArray(d.daily) ? d.daily.slice() : [];
+  if (!daily.length) return '<div class="empty">尚未有每日結算紀錄</div>';
+  daily.sort((a,b)=> String(pick(b,['date'])??'').localeCompare(String(pick(a,['date'])??'')));
+  const rows = daily.slice(0, 14).map(r => {
+    const pl = pick(r,['netProfitLossUsd','net_profit_loss_usd','profitLossUsd']);
+    const cum = pick(r,['cumulativeProfitLossUsd','cumulative_profit_loss_usd']);
+    return '<tr><td>' + esc(pick(r,['date']) ?? '') + '</td>' +
+      '<td class="num">' + (pick(r,['betsSettled','bets_settled']) ?? '—') + '</td>' +
+      '<td class="num ' + cls(pl) + '">' + (pl === null ? '—' : fmtUsd(pl)) + '</td>' +
+      '<td class="num ' + cls(cum) + '">' + (cum === null ? '—' : fmtUsd(cum)) + '</td></tr>';
+  }).join('');
+  return '<table><tr><th>日期</th><th class="num">已結算</th><th class="num">當日盈虧</th><th class="num">累計盈虧</th></tr>' + rows + '</table>';
+}
+
+function drawChart(d, color){
+  const daily = (Array.isArray(d.daily) ? d.daily.slice() : [])
+    .sort((a,b)=> String(pick(a,['date'])??'').localeCompare(String(pick(b,['date'])??'')));
+  const pts = daily.map(r => pick(r,['cumulativeProfitLossUsd','cumulative_profit_loss_usd']))
+                   .filter(v => v !== null && !isNaN(v)).map(Number);
+  const canvas = document.getElementById('pnlChart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width = canvas.offsetWidth * 2;
+  const H = canvas.height = 440;
+  ctx.clearRect(0,0,W,H);
+  if (pts.length < 2){
+    ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--muted');
+    ctx.font = '28px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('累計盈虧曲線將在有結算紀錄後顯示', W/2, H/2);
+    return;
+  }
+  const min = Math.min(0, ...pts), max = Math.max(0, ...pts);
+  const pad = 30, range = (max - min) || 1;
+  const x = i => pad + i * (W - pad*2) / (pts.length - 1);
+  const y = v => H - pad - (v - min) * (H - pad*2) / range;
+  ctx.strokeStyle = 'rgba(128,128,128,.4)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad, y(0)); ctx.lineTo(W-pad, y(0)); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  pts.forEach((v,i)=> i===0 ? ctx.moveTo(x(i),y(v)) : ctx.lineTo(x(i),y(v)));
+  ctx.stroke();
+}
+
+function backfillText(key, d){
+  const b = d.backfill || {};
+  if (key === 'football'){
+    const t1 = b.tier1 || {};
+    return '歷史數據：Tier 1 已收集 ' + (t1.matchesCollected ?? 0).toLocaleString() + ' 場（' + (t1.seasonsCollected ?? '—') + ' 季）' +
+      (b.modelVersion ? '・模型 ' + b.modelVersion : '') +
+      (b.status ? '<br>狀態：' + esc(b.status) : '');
+  }
+  const cov = b.coverage || {};
+  const res = cov.results || {};
+  return '歷史數據：' + esc(b.mainWindowSeasons ?? '') +
+    (res.games ? '・賽果 ' + res.games.toLocaleString() + ' 場' : '') +
+    (b.modelVersion ? '・模型 ' + b.modelVersion : '') +
+    (b.status ? '<br>狀態：' + esc(b.status) : '');
+}
+
+function renderSport(){
+  const key = current, src = SOURCES[key], d = DATA[key];
+  const el = document.getElementById('content');
+  if (!d){
+    el.innerHTML = '<div class="panel error"><h2>' + src.name + '數據暫時讀不到</h2>' +
+      '<div class="empty">公開數據檔未能載入（' + esc(ERRORS[key] || '未知錯誤') + '），請稍後再試。</div></div>';
+    return;
+  }
+  const o = d.overall || {};
+  let html = '';
+  html += '<div class="grid">' +
+    statCard('累計盈虧', fmtUsd(o.profitLossUsd), cls(o.profitLossUsd)) +
+    statCard('ROI', fmtPct(o.roi), cls(o.roi)) +
+    statCard('命中率', fmtPct(o.hitRate)) +
+    statCard('戰績', (o.won ?? 0) + ' 勝 ' + (o.lost ?? 0) + ' 負') +
+    statCard('已結算 / 待結算', (o.settled ?? 0) + ' / ' + (o.pending ?? 0)) +
+    statCard('總投注', fmtUsd(o.stakeUsd)) +
+    statCard('待結算金額', fmtUsd(d.pendingStakeUsd)) +
+    statCard('最大回撤', fmtUsd(d.maxDrawdownUsd ? -Math.abs(d.maxDrawdownUsd) : 0)) +
+    '</div>';
+  html += '<div class="panel"><h2>單選 vs 過關</h2><table>' +
+    '<tr><th></th><th class="num">注數</th><th class="num">戰績</th><th class="num">命中率</th><th class="num">ROI</th><th class="num">盈虧</th></tr>' +
+    summaryRow('單選', d.singles) + summaryRow('過關', d.parlays) + summaryRow('合計', d.overall) +
+    '</table></div>';
+  html += '<div class="panel"><h2>累計盈虧曲線</h2><canvas id="pnlChart"></canvas></div>';
+  html += '<div class="panel"><h2>最近推薦</h2>' + renderPicks(d) + '</div>';
+  html += '<div class="panel"><h2>每日結算</h2>' + renderDaily(d) + '</div>';
+  html += '<div class="panel"><h2>數據狀態</h2><div class="meta">' +
+    '<div>' + backfillText(key, d) + '</div>' +
+    '<div>帳本起始：' + esc(d.ledgerStarted ?? '—') + '・最後報告：' + esc(d.lastReportDate ?? '—') + '</div>' +
+    '<div>數據更新時間：' + esc(fmtTime(d.lastSyncedAt)) + '</div>' +
+    '</div></div>';
+  el.innerHTML = html;
+  drawChart(d, src.color);
+}
+
+showSport('football');
+loadAll();
+</script>
+</body>
+</html>
